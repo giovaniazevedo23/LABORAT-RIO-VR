@@ -2,6 +2,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.XR.Interaction.Toolkit.UI;
 
+[ExecuteAlways]
 public class LabVR_HUDBuilder : MonoBehaviour
 {
     private static LabVR_HUDBuilder instance;
@@ -19,13 +20,22 @@ public class LabVR_HUDBuilder : MonoBehaviour
 
     private void Awake()
     {
-        if (instance != null && instance != this)
-        {
-            Destroy(gameObject);
-            return;
-        }
-        instance = this;
+        InitializeFont();
+        BuildCompleteHUD();
+    }
 
+    private void Start()
+    {
+        InitializeFont();
+        // Garante que o HUD esteja construído se não estiver presente
+        if (GameObject.Find("PainelEsquerdo_Controles") == null)
+        {
+            BuildCompleteHUD();
+        }
+    }
+
+    private void InitializeFont()
+    {
         if (uiFont == null)
         {
             uiFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
@@ -33,13 +43,21 @@ public class LabVR_HUDBuilder : MonoBehaviour
             {
                 uiFont = Resources.GetBuiltinResource<Font>("Arial.ttf");
             }
+            if (uiFont == null)
+            {
+                uiFont = Font.CreateDynamicFontFromOSFont(new string[] { "Arial", "Segoe UI", "Tahoma", "Liberation Sans" }, 16);
+            }
         }
-
-        BuildCompleteHUD();
     }
 
+    [ContextMenu("Reconstruir HUD")]
     public void BuildCompleteHUD()
     {
+        InitializeFont();
+
+        // Remove painéis anteriores para não duplicar
+        DestroyOldPanels();
+
         // Remove Canvas provisório antigo se existir
         var oldCanvas = GameObject.Find("Canvas");
         if (oldCanvas != null && oldCanvas != gameObject)
@@ -72,11 +90,28 @@ public class LabVR_HUDBuilder : MonoBehaviour
         panelUI.UpdateCalculations();
     }
 
+    private void DestroyOldPanels()
+    {
+        string[] panelNames = { "PainelEsquerdo_Controles", "PainelDireito_Resultados", "Banner_Parede_Fundo", "Marcacao_Chao_Jogador" };
+        foreach (var p in panelNames)
+        {
+            var existing = GameObject.Find(p);
+            if (existing != null)
+            {
+                if (Application.isPlaying)
+                    Destroy(existing);
+                else
+                    DestroyImmediate(existing);
+            }
+        }
+    }
+
     private void BuildLeftPanel(PhysicsPanelUI panelUI, ProjectileLauncher launcher)
     {
         GameObject panelObj = new GameObject("PainelEsquerdo_Controles");
-        panelObj.transform.position = new Vector3(-1.95f, 1.35f, 2.3f);
-        panelObj.transform.rotation = Quaternion.Euler(0f, 25f, 0f);
+        // Posicionado a -1.55m para ficar visível e enquadrado confortavelmente em 16:9
+        panelObj.transform.position = new Vector3(-1.55f, 1.30f, 2.2f);
+        panelObj.transform.rotation = Quaternion.Euler(0f, 26f, 0f);
 
         Canvas canvas = panelObj.AddComponent<Canvas>();
         canvas.renderMode = RenderMode.WorldSpace;
@@ -158,8 +193,9 @@ public class LabVR_HUDBuilder : MonoBehaviour
     private void BuildRightPanel(PhysicsPanelUI panelUI)
     {
         GameObject panelObj = new GameObject("PainelDireito_Resultados");
-        panelObj.transform.position = new Vector3(1.95f, 1.35f, 2.3f);
-        panelObj.transform.rotation = Quaternion.Euler(0f, -25f, 0f);
+        // Posicionado a +1.55m para enquadrar confortavelmente em 16:9
+        panelObj.transform.position = new Vector3(1.55f, 1.30f, 2.2f);
+        panelObj.transform.rotation = Quaternion.Euler(0f, -26f, 0f);
 
         Canvas canvas = panelObj.AddComponent<Canvas>();
         canvas.renderMode = RenderMode.WorldSpace;
@@ -277,13 +313,17 @@ public class LabVR_HUDBuilder : MonoBehaviour
         floorCircle.transform.position = new Vector3(0f, 0.02f, 0f);
         floorCircle.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
 
-        // Cria anel circular usando LineRenderer
         LineRenderer lr = floorCircle.AddComponent<LineRenderer>();
         lr.useWorldSpace = false;
         lr.loop = true;
-        lr.startWidth = 0.05f;
-        lr.endWidth = 0.05f;
-        lr.material = Resources.Load<Material>("MAT_SciFi_NeonCyan");
+        lr.startWidth = 0.04f;
+        lr.endWidth = 0.04f;
+        
+        Material lineMat = Resources.Load<Material>("MAT_Line_NeonCyan");
+        if (lineMat != null)
+        {
+            lr.sharedMaterial = lineMat;
+        }
 
         int segments = 48;
         float radius = 1.3f;
@@ -294,8 +334,6 @@ public class LabVR_HUDBuilder : MonoBehaviour
             lr.SetPosition(i, new Vector3(Mathf.Cos(rad) * radius, Mathf.Sin(rad) * radius, 0f));
         }
     }
-
-    // --- Métodos Auxiliares de Construção de UI ---
 
     private void CreateHeader(GameObject parent, string icon, string title, int fontSize)
     {
@@ -336,7 +374,6 @@ public class LabVR_HUDBuilder : MonoBehaviour
         rt.anchoredPosition = new Vector2(0f, yPos);
         rt.sizeDelta = new Vector2(400f, 32f);
 
-        // Label esquerda
         GameObject lblObj = new GameObject("Label");
         lblObj.transform.SetParent(row.transform, false);
         RectTransform lblRT = lblObj.AddComponent<RectTransform>();
@@ -352,7 +389,6 @@ public class LabVR_HUDBuilder : MonoBehaviour
         lblTxt.alignment = TextAnchor.MiddleLeft;
         lblTxt.text = label;
 
-        // Valor direita
         GameObject valObj = new GameObject("Valor");
         valObj.transform.SetParent(row.transform, false);
         RectTransform valRT = valObj.AddComponent<RectTransform>();
@@ -378,15 +414,12 @@ public class LabVR_HUDBuilder : MonoBehaviour
         rt.anchoredPosition = pos;
         rt.sizeDelta = new Vector2(400f, 34f);
 
-        // Botão [-]
         Button btnDec = CreateSciFiButton(row, "-", colCardBg, colCyan, new Vector2(-175f, 0f), new Vector2(34f, 34f), 22);
         btnDec.onClick.AddListener(onDec);
 
-        // Botão [+]
         Button btnInc = CreateSciFiButton(row, "+", colCardBg, colCyan, new Vector2(175f, 0f), new Vector2(34f, 34f), 20);
         btnInc.onClick.AddListener(onInc);
 
-        // Slider Central
         GameObject sliderObj = new GameObject("Slider");
         sliderObj.transform.SetParent(row.transform, false);
         RectTransform sRT = sliderObj.AddComponent<RectTransform>();
@@ -398,7 +431,6 @@ public class LabVR_HUDBuilder : MonoBehaviour
         slider.maxValue = max;
         slider.value = def;
 
-        // Background do slider
         GameObject bgObj = new GameObject("Background");
         bgObj.transform.SetParent(sliderObj.transform, false);
         RectTransform bgRT = bgObj.AddComponent<RectTransform>();
@@ -408,7 +440,6 @@ public class LabVR_HUDBuilder : MonoBehaviour
         Image bgImg = bgObj.AddComponent<Image>();
         bgImg.color = new Color(0.1f, 0.2f, 0.35f, 0.8f);
 
-        // Fill Area
         GameObject fillArea = new GameObject("Fill Area");
         fillArea.transform.SetParent(sliderObj.transform, false);
         RectTransform faRT = fillArea.AddComponent<RectTransform>();
@@ -423,7 +454,6 @@ public class LabVR_HUDBuilder : MonoBehaviour
         Image fillImg = fill.AddComponent<Image>();
         fillImg.color = colCyan;
 
-        // Handle Slide Area
         GameObject handleArea = new GameObject("Handle Slide Area");
         handleArea.transform.SetParent(sliderObj.transform, false);
         RectTransform haRT = handleArea.AddComponent<RectTransform>();
