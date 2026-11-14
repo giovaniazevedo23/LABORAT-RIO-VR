@@ -18,19 +18,18 @@ public class ProjectileLauncher : MonoBehaviour
     [Header("Parâmetros Físicos")]
     [Tooltip("Velocidade inicial em m/s (5 a 30 m/s)")]
     [Range(5f, 30f)]
-    public float initialVelocity = 12f;
+    public float initialVelocity = 14f;
 
-    [Tooltip("Ângulo de elevação do lançamento em graus (10° a 80°)")]
-    [Range(10f, 80f)]
-    public float launchAngle = 45f;
+    [Tooltip("Ângulo de elevação do lançamento em graus (-30° a 80°)")]
+    public float launchAngle = 15f;
 
     [Header("Entrada VR (Disparo)")]
     [Tooltip("Ação de disparo via gatilho do controle direito (ex: XRI Right Interaction/Activate)")]
     public InputActionProperty shootAction;
 
-    [Header("Configuração Balística")]
-    [Tooltip("Se verdadeiro, combina a direção horizontal da mira da arma com a elevação definida pelo painel")]
-    public bool useElevationFromPanel = true;
+    [Header("Modo de Mira Sci-Fi")]
+    [Tooltip("Se falso: MIRA LIVRE 6DoF (a arma dispara exatamente onde o controle apontar). Se verdadeiro: trava a elevação no valor do painel.")]
+    public bool useElevationFromPanel = false;
 
     // Eventos públicos para integração de telemetria e UI
     public static event Action<float> OnVelocityChanged;
@@ -46,6 +45,22 @@ public class ProjectileLauncher : MonoBehaviour
         public float angleDegrees;
         public float timestamp;
         public GameObject projectileInstance;
+    }
+
+    private void Awake()
+    {
+        if (launchPoint == null)
+        {
+            var pt = GameObject.Find("pontosaidaprojeti");
+            if (pt != null)
+            {
+                launchPoint = pt.transform;
+            }
+            else
+            {
+                launchPoint = transform;
+            }
+        }
     }
 
     private void OnEnable()
@@ -66,14 +81,31 @@ public class ProjectileLauncher : MonoBehaviour
 
     private void Update()
     {
-        // 1. Disparo pelo gatilho VR (Right Hand Trigger)
+        // 1. Atualização em tempo real da orientação física da arma (Mira Livre 6DoF)
+        if (launchPoint != null)
+        {
+            Vector3 forwardPlanar = Vector3.ProjectOnPlane(launchPoint.forward, Vector3.up);
+            if (forwardPlanar.sqrMagnitude > 0.001f)
+            {
+                float physicalAngle = Vector3.Angle(forwardPlanar, launchPoint.forward);
+                if (launchPoint.forward.y < 0) physicalAngle = -physicalAngle;
+
+                if (!useElevationFromPanel)
+                {
+                    launchAngle = Mathf.Round(physicalAngle * 10f) / 10f;
+                    OnAngleChanged?.Invoke(launchAngle);
+                }
+            }
+        }
+
+        // 2. Disparo pelo gatilho VR (Right Hand Trigger)
         if (shootAction.action != null && shootAction.action.WasPressedThisFrame())
         {
             Launch();
             return;
         }
 
-        // 2. Disparo de teste no Editor (Barra de Espaço ou Clique do Mouse)
+        // 3. Disparo de teste no Editor (Barra de Espaço ou Clique do Mouse)
         if (Keyboard.current != null && Keyboard.current.spaceKey.wasPressedThisFrame)
         {
             Launch();
@@ -99,6 +131,11 @@ public class ProjectileLauncher : MonoBehaviour
         OnAngleChanged?.Invoke(launchAngle);
     }
 
+    public void ToggleAimMode()
+    {
+        useElevationFromPanel = !useElevationFromPanel;
+    }
+
     public void Launch()
     {
         if (projectilePrefab == null)
@@ -109,55 +146,71 @@ public class ProjectileLauncher : MonoBehaviour
 
         if (launchPoint == null)
         {
-            Debug.LogWarning("[ProjectileLauncher] Ponto de lançamento não configurado. Usando transform local.");
             launchPoint = transform;
         }
 
-        // 1. Determinação da direção horizontal da arma no plano XZ
-        Vector3 forwardPlanar = Vector3.ProjectOnPlane(launchPoint.forward, Vector3.up).normalized;
-        if (forwardPlanar.sqrMagnitude < 0.001f)
-        {
-            forwardPlanar = Vector3.forward;
-        }
-
-        // 2. Cálculo do vetor de lançamento com a elevação definida pelo painel
+        // 1. Determinação da direção de disparo
         Vector3 launchDirection;
         if (useElevationFromPanel)
         {
+            Vector3 forwardPlanar = Vector3.ProjectOnPlane(launchPoint.forward, Vector3.up).normalized;
+            if (forwardPlanar.sqrMagnitude < 0.001f)
+            {
+                forwardPlanar = Vector3.forward;
+            }
             float angleRad = launchAngle * Mathf.Deg2Rad;
             launchDirection = (forwardPlanar * Mathf.Cos(angleRad) + Vector3.up * Mathf.Sin(angleRad)).normalized;
         }
         else
         {
+            // MIRA LIVRE 6DoF: O projétil segue exatamente a mira da arma no espaço!
             launchDirection = launchPoint.forward;
         }
 
-        // 3. Vetor velocidade inicial (m/s)
+        // 2. Vetor velocidade inicial (m/s)
         Vector3 initialVelocityVector = launchDirection * initialVelocity;
 
-        // 4. Instanciação do projétil orientado na direção do disparo
+        // 3. Instanciação do projétil orientado na direção do disparo
         GameObject projectile = Instantiate(
             projectilePrefab,
             launchPoint.position,
             Quaternion.LookRotation(launchDirection)
         );
 
-        // Destruição automática após tempo de vida configurável
+        // Garante que o projétil instanciado esteja ativo
+        projectile.SetActive(true);
+
+        // Adiciona TrailRenderer para rastro de plasma futurista se ainda não existir
+        TrailRenderer trail = projectile.GetComponent<TrailRenderer>();
+        if (trail == null)
+        {
+            trail = projectile.AddComponent<TrailRenderer>();
+            trail.time = 0.25f;
+            trail.startWidth = 0.08f;
+            trail.endWidth = 0.005f;
+            trail.material = Resources.Load<Material>("MAT_SciFi_NeonCyan");
+            if (trail.material == null)
+            {
+                var ren = projectile.GetComponent<MeshRenderer>();
+                if (ren != null && ren.sharedMaterial != null)
+                {
+                    trail.material = ren.sharedMaterial;
+                }
+            }
+        }
+
+        // Destruição automática após tempo de vida
         Destroy(projectile, projectileLifetime);
 
-        // 5. Aplicação da velocidade física no Rigidbody
+        // 4. Aplicação da velocidade física no Rigidbody
         Rigidbody rb = projectile.GetComponent<Rigidbody>();
         if (rb != null)
         {
             rb.useGravity = true;
             rb.linearVelocity = initialVelocityVector; // Unity 6 standard API
         }
-        else
-        {
-            Debug.LogWarning("[ProjectileLauncher] Projétil instanciado não possui Rigidbody!");
-        }
 
-        // 6. Notificação para ouvintes de telemetria
+        // 5. Notificação para telemetria e dashboard
         LaunchData data = new LaunchData
         {
             launchPosition = launchPoint.position,
@@ -169,7 +222,5 @@ public class ProjectileLauncher : MonoBehaviour
         };
 
         OnShotFired?.Invoke(data);
-
-        Debug.Log($"[ProjectileLauncher] Projétil disparado! v0={initialVelocity:F1} m/s, theta={launchAngle:F1}°, Vetor={initialVelocityVector}");
     }
 }

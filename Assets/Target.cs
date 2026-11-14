@@ -8,10 +8,12 @@ public class Target : MonoBehaviour
     public int scoreValue = 100;
 
     [Header("Feedback Visual de Impacto")]
-    public Color hitColor = Color.green;
-    private Color originalColor = Color.white;
+    [ColorUsage(true, true)]
+    public Color hitEmissionColor = new Color(0.1f, 4f, 0.5f, 1f); // Neon green glow
+    private Color originalEmissionColor;
+    private Color originalBaseColor;
     private Renderer targetRenderer;
-    private bool hasOriginalColor = false;
+    private bool hasOriginalProperties = false;
 
     public static event Action<TargetHitData> OnTargetHit;
 
@@ -29,14 +31,17 @@ public class Target : MonoBehaviour
         targetRenderer = GetComponent<Renderer>();
         if (targetRenderer != null && targetRenderer.material != null)
         {
-            originalColor = targetRenderer.material.color;
-            hasOriginalColor = true;
+            originalBaseColor = targetRenderer.material.color;
+            if (targetRenderer.material.HasProperty("_EmissionColor"))
+            {
+                originalEmissionColor = targetRenderer.material.GetColor("_EmissionColor");
+            }
+            hasOriginalProperties = true;
         }
     }
 
     private void OnCollisionEnter(Collision collision)
     {
-        // Detecta impacto do projétil
         if (collision.gameObject.name.Contains("Projetil") || collision.collider.GetComponent<Rigidbody>() != null)
         {
             Vector3 hitPoint = collision.contacts.Length > 0 ? collision.contacts[0].point : transform.position;
@@ -60,17 +65,26 @@ public class Target : MonoBehaviour
     {
         if (targetRenderer != null)
         {
-            targetRenderer.material.color = hitColor;
+            targetRenderer.material.color = Color.green;
+            if (targetRenderer.material.HasProperty("_EmissionColor"))
+            {
+                targetRenderer.material.EnableKeyword("_EMISSION");
+                targetRenderer.material.SetColor("_EmissionColor", hitEmissionColor);
+            }
             CancelInvoke(nameof(ResetColor));
-            Invoke(nameof(ResetColor), 0.6f);
+            Invoke(nameof(ResetColor), 0.7f);
         }
     }
 
     public void ResetColor()
     {
-        if (targetRenderer != null && hasOriginalColor)
+        if (targetRenderer != null && hasOriginalProperties)
         {
-            targetRenderer.material.color = originalColor;
+            targetRenderer.material.color = originalBaseColor;
+            if (targetRenderer.material.HasProperty("_EmissionColor"))
+            {
+                targetRenderer.material.SetColor("_EmissionColor", originalEmissionColor);
+            }
         }
     }
 }

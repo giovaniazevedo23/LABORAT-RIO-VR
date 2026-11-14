@@ -50,12 +50,18 @@ public class TrajectoryPredictor : MonoBehaviour
         Transform lp = launcher.launchPoint;
         Vector3 startPos = lp.position;
 
-        // Calcula vetor velocidade inicial da mesma forma que o launcher
-        Vector3 forwardPlanar = Vector3.ProjectOnPlane(lp.forward, Vector3.up).normalized;
-        if (forwardPlanar.sqrMagnitude < 0.001f) forwardPlanar = Vector3.forward;
-
-        float angleRad = launcher.launchAngle * Mathf.Deg2Rad;
-        Vector3 launchDir = (forwardPlanar * Mathf.Cos(angleRad) + Vector3.up * Mathf.Sin(angleRad)).normalized;
+        Vector3 launchDir;
+        if (launcher.useElevationFromPanel)
+        {
+            Vector3 forwardPlanar = Vector3.ProjectOnPlane(lp.forward, Vector3.up).normalized;
+            if (forwardPlanar.sqrMagnitude < 0.001f) forwardPlanar = Vector3.forward;
+            float angleRad = launcher.launchAngle * Mathf.Deg2Rad;
+            launchDir = (forwardPlanar * Mathf.Cos(angleRad) + Vector3.up * Mathf.Sin(angleRad)).normalized;
+        }
+        else
+        {
+            launchDir = lp.forward;
+        }
         Vector3 initialVelocity = launchDir * launcher.initialVelocity;
 
         lineRenderer.positionCount = resolution;
