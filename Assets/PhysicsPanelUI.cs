@@ -19,6 +19,9 @@ public class PhysicsPanelUI : MonoBehaviour
     public Text maxHeightText;
     public Text flightTimeText;
 
+    [Header("Gráfico 2D")]
+    public TrajectoryGraphUI trajectoryGraph;
+
     [Header("Feedback e Pontuação")]
     public Text lastShotStatusText;
     public Text scoreText;
@@ -37,6 +40,11 @@ public class PhysicsPanelUI : MonoBehaviour
         if (launcher == null)
         {
             launcher = FindAnyObjectByType<ProjectileLauncher>();
+        }
+
+        if (trajectoryGraph == null)
+        {
+            trajectoryGraph = FindAnyObjectByType<TrajectoryGraphUI>();
         }
 
         // Configuração do Slider de Velocidade (5 a 30 m/s)
@@ -83,12 +91,34 @@ public class PhysicsPanelUI : MonoBehaviour
     {
         Target.OnTargetHit += HandleTargetHit;
         ProjectileLauncher.OnShotFired += HandleShotFired;
+        ProjectileLauncher.OnAngleChanged += HandleAngleChanged;
+        ProjectileLauncher.OnVelocityChanged += HandleVelocityChanged;
     }
 
     private void OnDisable()
     {
         Target.OnTargetHit -= HandleTargetHit;
         ProjectileLauncher.OnShotFired -= HandleShotFired;
+        ProjectileLauncher.OnAngleChanged -= HandleAngleChanged;
+        ProjectileLauncher.OnVelocityChanged -= HandleVelocityChanged;
+    }
+
+    private void HandleAngleChanged(float newAngle)
+    {
+        if (angleSlider != null && !launcher.useElevationFromPanel)
+        {
+            angleSlider.SetValueWithoutNotify(Mathf.Clamp(newAngle, angleSlider.minValue, angleSlider.maxValue));
+        }
+        UpdateCalculations();
+    }
+
+    private void HandleVelocityChanged(float newVelocity)
+    {
+        if (velocitySlider != null)
+        {
+            velocitySlider.SetValueWithoutNotify(newVelocity);
+        }
+        UpdateCalculations();
     }
 
     private void OnVelocitySliderChanged(float val)
@@ -109,31 +139,64 @@ public class PhysicsPanelUI : MonoBehaviour
         UpdateCalculations();
     }
 
+    public void IncrementVelocity(float delta)
+    {
+        if (velocitySlider != null)
+        {
+            velocitySlider.value = Mathf.Clamp(velocitySlider.value + delta, velocitySlider.minValue, velocitySlider.maxValue);
+        }
+        else if (launcher != null)
+        {
+            launcher.SetVelocity(launcher.initialVelocity + delta);
+        }
+    }
+
+    public void IncrementAngle(float delta)
+    {
+        if (angleSlider != null)
+        {
+            angleSlider.value = Mathf.Clamp(angleSlider.value + delta, angleSlider.minValue, angleSlider.maxValue);
+        }
+        else if (launcher != null)
+        {
+            launcher.SetAngle(launcher.launchAngle + delta);
+        }
+    }
+
     public void UpdateCalculations()
     {
-        float v0 = launcher != null ? launcher.initialVelocity : (velocitySlider != null ? velocitySlider.value : 12f);
-        float thetaDeg = launcher != null ? launcher.launchAngle : (angleSlider != null ? angleSlider.value : 45f);
-        float thetaRad = thetaDeg * Mathf.Deg2Rad;
-
-        // Modelagem Física Analítica de Lançamento Oblíquo
-        float range = (v0 * v0 * Mathf.Sin(2f * thetaRad)) / GRAVITY;
-        float maxHeight = (v0 * v0 * Mathf.Sin(thetaRad) * Mathf.Sin(thetaRad)) / (2f * GRAVITY);
-        float flightTime = (2f * v0 * Mathf.Sin(thetaRad)) / GRAVITY;
+        float v0 = launcher != null ? launcher.initialVelocity : (velocitySlider != null ? velocitySlider.value : 20f);
+        float angle = launcher != null ? launcher.launchAngle : (angleSlider != null ? angleSlider.value : 45f);
 
         if (velocityText != null)
-            velocityText.text = $"Velocidade (v0): {v0:F1} m/s";
+        {
+            velocityText.text = $"{v0:F0} m/s";
+        }
 
         if (angleText != null)
-            angleText.text = $"Ângulo (θ): {thetaDeg:F1}°";
+        {
+            angleText.text = $"{angle:F0}°";
+        }
+
+        float angleRad = angle * Mathf.Deg2Rad;
+        float sin2A = Mathf.Sin(2f * angleRad);
+        float sinA = Mathf.Sin(angleRad);
+
+        float range = (v0 * v0 * sin2A) / GRAVITY;
+        float peakH = (v0 * v0 * sinA * sinA) / (2f * GRAVITY);
+        float flightTime = (2f * v0 * sinA) / GRAVITY;
 
         if (theoreticalRangeText != null)
-            theoreticalRangeText.text = $"Alcance Teórico (R): {range:F2} m";
+            theoreticalRangeText.text = $"{range:F1} m";
 
         if (maxHeightText != null)
-            maxHeightText.text = $"Altura Máx (H): {maxHeight:F2} m";
+            maxHeightText.text = $"{peakH:F1} m";
 
         if (flightTimeText != null)
-            flightTimeText.text = $"Tempo de Voo (T): {flightTime:F2} s";
+            flightTimeText.text = $"{flightTime:F1} s";
+
+        if (trajectoryGraph != null)
+            trajectoryGraph.UpdateGraph(v0, angle);
     }
 
     private void HandleShotFired(ProjectileLauncher.LaunchData data)
@@ -141,7 +204,7 @@ public class PhysicsPanelUI : MonoBehaviour
         totalShots++;
         if (lastShotStatusText != null)
         {
-            lastShotStatusText.text = $"Disparo #{totalShots}: v0={data.speed:F1} m/s | θ={data.angleDegrees:F1}°";
+            lastShotStatusText.text = $"Disparo #{totalShots}: v0 = {data.speed:F1} m/s, θ = {data.angleDegrees:F1}°";
         }
         if (scoreText != null)
         {
@@ -149,14 +212,14 @@ public class PhysicsPanelUI : MonoBehaviour
         }
     }
 
-    private void HandleTargetHit(Target.TargetHitData hit)
+    private void HandleTargetHit(Target.TargetHitData hitData)
     {
         totalHits++;
-        totalScore += hit.points;
+        totalScore += hitData.points;
 
         if (lastShotStatusText != null)
         {
-            lastShotStatusText.text = $"ALVO ATINGIDO: {hit.targetName}!\nDesvio: {hit.distanceFromCenter:F2}m (+{hit.points} pts)";
+            lastShotStatusText.text = $"🎯 ACERTOU! {hitData.targetName} | Distância do centro: {hitData.distanceFromCenter:F2} m (+{hitData.points} pts)";
         }
 
         if (scoreText != null)
@@ -171,7 +234,6 @@ public class PhysicsPanelUI : MonoBehaviour
         totalShots = 0;
         totalHits = 0;
 
-        // Remove projéteis remanescentes na arena
         foreach (var rb in FindObjectsByType<Rigidbody>(FindObjectsInactive.Exclude))
         {
             if (rb.gameObject.name.Contains("Projetil(Clone)"))
@@ -180,7 +242,6 @@ public class PhysicsPanelUI : MonoBehaviour
             }
         }
 
-        // Restaura materiais dos alvos
         foreach (var t in FindObjectsByType<Target>(FindObjectsInactive.Exclude))
         {
             t.ResetColor();
@@ -193,6 +254,5 @@ public class PhysicsPanelUI : MonoBehaviour
             scoreText.text = "Pontos: 0 | Acertos: 0/0";
 
         UpdateCalculations();
-        Debug.Log("[PhysicsPanelUI] Experimento reiniciado.");
     }
 }
