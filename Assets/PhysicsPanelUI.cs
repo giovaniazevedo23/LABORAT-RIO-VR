@@ -36,7 +36,7 @@ public class PhysicsPanelUI : MonoBehaviour
     {
         if (launcher == null)
         {
-            launcher = FindFirstObjectByType<ProjectileLauncher>();
+            launcher = FindAnyObjectByType<ProjectileLauncher>();
         }
 
         // Configuração do Slider de Velocidade (5 a 30 m/s)
@@ -172,7 +172,7 @@ public class PhysicsPanelUI : MonoBehaviour
         totalHits = 0;
 
         // Remove projéteis remanescentes na arena
-        foreach (var rb in FindObjectsByType<Rigidbody>(FindObjectsSortMode.None))
+        foreach (var rb in FindObjectsByType<Rigidbody>(FindObjectsInactive.Exclude))
         {
             if (rb.gameObject.name.Contains("Projetil(Clone)"))
             {
@@ -181,7 +181,7 @@ public class PhysicsPanelUI : MonoBehaviour
         }
 
         // Restaura materiais dos alvos
-        foreach (var t in FindObjectsByType<Target>(FindObjectsSortMode.None))
+        foreach (var t in FindObjectsByType<Target>(FindObjectsInactive.Exclude))
         {
             t.ResetColor();
         }

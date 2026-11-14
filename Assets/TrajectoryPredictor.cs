@@ -30,7 +30,7 @@ public class TrajectoryPredictor : MonoBehaviour
     {
         if (launcher == null)
         {
-            launcher = FindFirstObjectByType<ProjectileLauncher>();
+            launcher = FindAnyObjectByType<ProjectileLauncher>();
         }
     }
 

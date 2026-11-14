@@ -73,10 +73,17 @@ public class ProjectileLauncher : MonoBehaviour
             return;
         }
 
-        // 2. Disparo de teste no Editor (Barra de Espaço)
+        // 2. Disparo de teste no Editor (Barra de Espaço ou Clique do Mouse)
         if (Keyboard.current != null && Keyboard.current.spaceKey.wasPressedThisFrame)
         {
             Launch();
+        }
+        else if (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame)
+        {
+            if (UnityEngine.EventSystems.EventSystem.current == null || !UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject())
+            {
+                Launch();
+            }
         }
     }
 
