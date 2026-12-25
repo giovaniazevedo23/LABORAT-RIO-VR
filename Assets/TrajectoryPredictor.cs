@@ -21,9 +21,13 @@ public class TrajectoryPredictor : MonoBehaviour
     private void Awake()
     {
         lineRenderer = GetComponent<LineRenderer>();
-        lineRenderer.useWorldSpace = true;
-        lineRenderer.startWidth = 0.03f;
-        lineRenderer.endWidth = 0.01f;
+        if (lineRenderer != null)
+        {
+            lineRenderer.positionCount = 0;
+            lineRenderer.enabled = false;
+        }
+        showTrajectory = false;
+        enabled = false;
     }
 
     private void Start()
@@ -47,40 +51,55 @@ public class TrajectoryPredictor : MonoBehaviour
 
     public void DrawTrajectory()
     {
-        Transform lp = launcher.launchPoint;
+        Transform lp = launcher.launchPoint != null ? launcher.launchPoint : launcher.transform;
         Vector3 startPos = lp.position;
-
-        Vector3 launchDir;
-        if (launcher.useElevationFromPanel)
-        {
-            Vector3 forwardPlanar = Vector3.ProjectOnPlane(lp.forward, Vector3.up).normalized;
-            if (forwardPlanar.sqrMagnitude < 0.001f) forwardPlanar = Vector3.forward;
-            float angleRad = launcher.launchAngle * Mathf.Deg2Rad;
-            launchDir = (forwardPlanar * Mathf.Cos(angleRad) + Vector3.up * Mathf.Sin(angleRad)).normalized;
-        }
-        else
-        {
-            launchDir = lp.forward;
-        }
+        Vector3 launchDir = launcher.GetLaunchDirection();
         Vector3 initialVelocity = launchDir * launcher.initialVelocity;
 
         lineRenderer.positionCount = resolution;
-        Vector3 currentPos = startPos;
-        lineRenderer.SetPosition(0, currentPos);
+        lineRenderer.SetPosition(0, startPos);
 
-        for (int i = 1; i < resolution; i++)
+        if (launcher.enableAirResistance)
         {
-            float t = i * timeStep;
-            // Equação paramétrica da trajetória sob gravidade:
-            // p(t) = p0 + v0*t + 0.5*g*t^2
-            Vector3 pos = startPos + initialVelocity * t + 0.5f * Physics.gravity * t * t;
-            lineRenderer.SetPosition(i, pos);
+            // Integração física Euler com resistência do ar quadrática (Arrasto aerodinâmico real)
+            // F_drag = 0.5 * rho * Cd * A * v^2 / m
+            float dragFactor = (0.5f * 1.225f * 0.45f * 0.04f) / 0.5f; // ~0.02205 m^-1
+            Vector3 currentPos = startPos;
+            Vector3 currentVel = initialVelocity;
+            float dt = timeStep;
 
-            // Interrompe o traçado se atingir o solo ou obstáculo
-            if (pos.y < 0f)
+            for (int i = 1; i < resolution; i++)
             {
-                lineRenderer.positionCount = i + 1;
-                break;
+                float speed = currentVel.magnitude;
+                Vector3 dragAcc = -currentVel.normalized * (dragFactor * speed * speed);
+                Vector3 totalAcc = Physics.gravity + dragAcc;
+
+                currentVel += totalAcc * dt;
+                currentPos += currentVel * dt;
+
+                lineRenderer.SetPosition(i, currentPos);
+
+                if (currentPos.y < 0f)
+                {
+                    lineRenderer.positionCount = i + 1;
+                    break;
+                }
+            }
+        }
+        else
+        {
+            // Balística ideal no vácuo (somente gravidade)
+            for (int i = 1; i < resolution; i++)
+            {
+                float t = i * timeStep;
+                Vector3 pos = startPos + initialVelocity * t + 0.5f * Physics.gravity * t * t;
+                lineRenderer.SetPosition(i, pos);
+
+                if (pos.y < 0f)
+                {
+                    lineRenderer.positionCount = i + 1;
+                    break;
+                }
             }
         }
     }

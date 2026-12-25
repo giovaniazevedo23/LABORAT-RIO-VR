@@ -16,6 +16,7 @@ public class PhysicsPanelUI : MonoBehaviour
 
     [Header("Textos de Modelagem Física Analítica")]
     public Text theoreticalRangeText;
+    public Text airRangeText;
     public Text maxHeightText;
     public Text flightTimeText;
 
@@ -29,14 +30,23 @@ public class PhysicsPanelUI : MonoBehaviour
     [Header("Botões")]
     public Button fireButton;
     public Button resetButton;
+    public Button airToggleBtn;
+    public Text airToggleText;
 
     private const float GRAVITY = 9.81f;
     private int totalScore = 0;
     private int totalShots = 0;
     private int totalHits = 0;
 
+    private void Awake()
+    {
+        gameObject.SetActive(false);
+    }
+
     private void Start()
     {
+        gameObject.SetActive(false);
+        return;
         if (launcher == null)
         {
             launcher = FindAnyObjectByType<ProjectileLauncher>();
@@ -84,12 +94,20 @@ public class PhysicsPanelUI : MonoBehaviour
             resetButton.onClick.AddListener(ResetExperiment);
         }
 
+        if (airToggleBtn != null)
+        {
+            airToggleBtn.onClick.RemoveAllListeners();
+            airToggleBtn.onClick.AddListener(ToggleAirResistance);
+        }
+
+        UpdateAirToggleVisual();
         UpdateCalculations();
     }
 
     private void OnEnable()
     {
         Target.OnTargetHit += HandleTargetHit;
+        HumanoidCombatant.OnCombatantHit += HandleCombatantHit;
         ProjectileLauncher.OnShotFired += HandleShotFired;
         ProjectileLauncher.OnAngleChanged += HandleAngleChanged;
         ProjectileLauncher.OnVelocityChanged += HandleVelocityChanged;
@@ -98,6 +116,7 @@ public class PhysicsPanelUI : MonoBehaviour
     private void OnDisable()
     {
         Target.OnTargetHit -= HandleTargetHit;
+        HumanoidCombatant.OnCombatantHit -= HandleCombatantHit;
         ProjectileLauncher.OnShotFired -= HandleShotFired;
         ProjectileLauncher.OnAngleChanged -= HandleAngleChanged;
         ProjectileLauncher.OnVelocityChanged -= HandleVelocityChanged;
@@ -163,6 +182,57 @@ public class PhysicsPanelUI : MonoBehaviour
         }
     }
 
+    public void ToggleAirResistance()
+    {
+        if (launcher != null)
+        {
+            launcher.enableAirResistance = !launcher.enableAirResistance;
+            UpdateAirToggleVisual();
+            UpdateCalculations();
+        }
+    }
+
+    private void UpdateAirToggleVisual()
+    {
+        if (airToggleText != null && launcher != null)
+        {
+            if (launcher.enableAirResistance)
+            {
+                airToggleText.text = "🌪️ Atmosfera: ATIVA (Com Arrasto do Ar)";
+                airToggleText.color = new Color(0f, 0.95f, 1f);
+            }
+            else
+            {
+                airToggleText.text = "🌌 Atmosfera: DESATIVADA (Vácuo Ideal)";
+                airToggleText.color = new Color(0.9f, 0.8f, 0.3f);
+            }
+        }
+    }
+
+    public static float CalculateAtmosphericRange(float v0, float angleDeg, float gravity = 9.81f, float dragFactor = 0.02205f)
+    {
+        float rad = angleDeg * Mathf.Deg2Rad;
+        Vector2 vel = new Vector2(v0 * Mathf.Cos(rad), v0 * Mathf.Sin(rad));
+        Vector2 pos = Vector2.zero;
+        float dt = 0.01f;
+
+        for (int i = 0; i < 2000; i++)
+        {
+            float speed = vel.magnitude;
+            Vector2 dragAcc = -vel.normalized * (dragFactor * speed * speed);
+            Vector2 totalAcc = new Vector2(0f, -gravity) + dragAcc;
+
+            vel += totalAcc * dt;
+            pos += vel * dt;
+
+            if (pos.y < 0f && i > 1)
+            {
+                return pos.x;
+            }
+        }
+        return pos.x;
+    }
+
     public void UpdateCalculations()
     {
         float v0 = launcher != null ? launcher.initialVelocity : (velocitySlider != null ? velocitySlider.value : 20f);
@@ -182,12 +252,22 @@ public class PhysicsPanelUI : MonoBehaviour
         float sin2A = Mathf.Sin(2f * angleRad);
         float sinA = Mathf.Sin(angleRad);
 
-        float range = (v0 * v0 * sin2A) / GRAVITY;
+        float rangeVacuum = (v0 * v0 * sin2A) / GRAVITY;
         float peakH = (v0 * v0 * sinA * sinA) / (2f * GRAVITY);
         float flightTime = (2f * v0 * sinA) / GRAVITY;
 
+        float rangeReal = CalculateAtmosphericRange(v0, angle, GRAVITY);
+        float dragLossPct = rangeVacuum > 0.01f ? Mathf.Clamp01((rangeVacuum - rangeReal) / rangeVacuum) * 100f : 0f;
+
         if (theoreticalRangeText != null)
-            theoreticalRangeText.text = $"{range:F1} m";
+        {
+            theoreticalRangeText.text = $"{rangeVacuum:F1} m (Vácuo)";
+        }
+
+        if (airRangeText != null)
+        {
+            airRangeText.text = $"{rangeReal:F1} m (-{dragLossPct:F0}%)";
+        }
 
         if (maxHeightText != null)
             maxHeightText.text = $"{peakH:F1} m";
@@ -228,13 +308,30 @@ public class PhysicsPanelUI : MonoBehaviour
         }
     }
 
+    private void HandleCombatantHit(string targetName, int points, bool isHeadshot)
+    {
+        totalHits++;
+        totalScore += points;
+
+        string critStr = isHeadshot ? "💥 TIRO CRÍTICO NA CABEÇA (HEADSHOT!)" : "🎯 IMPACTO TÁTICO CONFIRMADO";
+        if (lastShotStatusText != null)
+        {
+            lastShotStatusText.text = $"{critStr}: {targetName} (+{points} pts)";
+        }
+
+        if (scoreText != null)
+        {
+            scoreText.text = $"Pontos: {totalScore} | Acertos: {totalHits}/{totalShots}";
+        }
+    }
+
     public void ResetExperiment()
     {
         totalScore = 0;
         totalShots = 0;
         totalHits = 0;
 
-        foreach (var rb in FindObjectsByType<Rigidbody>(FindObjectsInactive.Exclude))
+        foreach (var rb in FindObjectsByType<Rigidbody>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
         {
             if (rb.gameObject.name.Contains("Projetil(Clone)"))
             {
@@ -242,7 +339,7 @@ public class PhysicsPanelUI : MonoBehaviour
             }
         }
 
-        foreach (var t in FindObjectsByType<Target>(FindObjectsInactive.Exclude))
+        foreach (var t in FindObjectsByType<Target>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
         {
             t.ResetColor();
         }

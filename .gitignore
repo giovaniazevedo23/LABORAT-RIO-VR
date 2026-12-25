@@ -7,11 +7,27 @@
 [Ll]ogs/
 [Uu]ser[Ss]ettings/
 [Mm]emoryCaptures/
+.utmp/
+.plastic/
+ignore.conf
+
+# Unity Recovery / Local Backups
+Assets/_Recovery/
+Assets/_Recovery.meta
+._Samples_Backup/
+_ProjectBackup_PreVR/
+New Unity Project/
+New Unity Project (2)/
+
+# Third-party / unrelated large local files
+Universe Sandbox 2/
+Design/*.zip
 
 # Visual Studio / Rider / VSCode
 .vs/
 .idea/
 .vscode/
+.vsconfig
 *.csproj
 *.unityproj
 *.sln
@@ -27,6 +43,11 @@
 *.opendb
 *.VC.db
 
+# Python cache & logs
+__pycache__/
+*.pyc
+*.log
+
 # OS generated
 .DS_Store
 Thumbs.db
@@ -36,4 +57,3 @@ Desktop.ini
 *.apk
 *.aab
 *.unitypackage
-

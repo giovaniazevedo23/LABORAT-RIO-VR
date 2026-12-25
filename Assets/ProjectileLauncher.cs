@@ -16,25 +16,35 @@ public class ProjectileLauncher : MonoBehaviour
     public float projectileLifetime = 6f;
 
     [Header("Parâmetros Físicos")]
-    [Tooltip("Velocidade inicial em m/s (5 a 30 m/s)")]
-    [Range(5f, 30f)]
-    public float initialVelocity = 14f;
+    [Tooltip("Velocidade inicial em m/s (10 a 75 m/s)")]
+    [Range(10f, 75f)]
+    public float initialVelocity = 30f;
 
-    [Tooltip("Ângulo de elevação do lançamento em graus (-30° a 80°)")]
-    public float launchAngle = 15f;
+    [Tooltip("Ângulo de elevação do lançamento em graus (0° a 85°)")]
+    [Range(0f, 85f)]
+    public float launchAngle = 45f;
 
     [Header("Entrada VR (Disparo)")]
     [Tooltip("Ação de disparo via gatilho do controle direito (ex: XRI Right Interaction/Activate)")]
     public InputActionProperty shootAction;
 
-    [Header("Modo de Mira Sci-Fi")]
-    [Tooltip("Se falso: MIRA LIVRE 6DoF (a arma dispara exatamente onde o controle apontar). Se verdadeiro: trava a elevação no valor do painel.")]
-    public bool useElevationFromPanel = false;
+    [Header("Modo de Mira")]
+    [Tooltip("Se verdadeiro: o painel/botoes inclinam a arma fisicamente. Se falso: mira livre manual 6DoF.")]
+    public bool useElevationFromPanel = true;
+
+    [Header("Resistência do Ar / Balística Real")]
+    [Tooltip("Ativa simulação física de arrasto aerodinâmico quadrático (F_drag = -0.5 * rho * Cd * A * v^2)")]
+    public bool enableAirResistance = true;
+
+    [Header("Transform da Arma (Para Rotação Física)")]
+    [Tooltip("Transform da arma ou pivô que será inclinado fisicamente conforme o ângulo selecionado (ex: arma3d)")]
+    public Transform weaponTransform;
 
     // Eventos públicos para integração de telemetria e UI
     public static event Action<float> OnVelocityChanged;
     public static event Action<float> OnAngleChanged;
     public static event Action<LaunchData> OnShotFired;
+    public static int TotalShotsFired = 0;
 
     [System.Serializable]
     public struct LaunchData
@@ -49,17 +59,29 @@ public class ProjectileLauncher : MonoBehaviour
 
     private void Awake()
     {
-        if (launchPoint == null)
+        var arma = GameObject.Find("arma3d");
+        if (arma != null) arma.SetActive(false);
+        enabled = false;
+    }
+
+    private void Start()
+    {
+        enabled = false;
+    }
+
+    public void ApplyWeaponElevation()
+    {
+        if (weaponTransform == null)
         {
-            var pt = GameObject.Find("pontosaidaprojeti");
-            if (pt != null)
-            {
-                launchPoint = pt.transform;
-            }
-            else
-            {
-                launchPoint = transform;
-            }
+            var arma = GameObject.Find("arma3d");
+            if (arma != null) weaponTransform = arma.transform;
+            else if (launchPoint != null) weaponTransform = launchPoint.parent;
+        }
+
+        if (weaponTransform != null)
+        {
+            // Inclina a arma para cima/baixo conforme o ângulo balístico
+            weaponTransform.localRotation = Quaternion.Euler(-launchAngle, 0f, 0f);
         }
     }
 
@@ -79,33 +101,113 @@ public class ProjectileLauncher : MonoBehaviour
         }
     }
 
+    private float lastAxisInputTime = 0f;
+    private bool wasRightTriggerPressed = false;
+
     private void Update()
     {
-        // 1. Atualização em tempo real da orientação física da arma (Mira Livre 6DoF)
-        if (launchPoint != null)
+        // 1. Controles rápidos de Teclado no Editor para ajuste de Ângulo e Velocidade
+        if (Keyboard.current != null)
         {
-            Vector3 forwardPlanar = Vector3.ProjectOnPlane(launchPoint.forward, Vector3.up);
-            if (forwardPlanar.sqrMagnitude > 0.001f)
+            // Ajuste de Ângulo: Setas Cima/Baixo ou W/S (+5° / -5°)
+            if (Keyboard.current.upArrowKey.wasPressedThisFrame || Keyboard.current.wKey.wasPressedThisFrame)
             {
-                float physicalAngle = Vector3.Angle(forwardPlanar, launchPoint.forward);
-                if (launchPoint.forward.y < 0) physicalAngle = -physicalAngle;
+                SetAngle(launchAngle + 5f);
+            }
+            else if (Keyboard.current.downArrowKey.wasPressedThisFrame || Keyboard.current.sKey.wasPressedThisFrame)
+            {
+                SetAngle(launchAngle - 5f);
+            }
 
-                if (!useElevationFromPanel)
-                {
-                    launchAngle = Mathf.Round(physicalAngle * 10f) / 10f;
-                    OnAngleChanged?.Invoke(launchAngle);
-                }
+            // Ajuste de Velocidade: Setas Direita/Esquerda ou D/A (+5 m/s / -5 m/s)
+            if (Keyboard.current.rightArrowKey.wasPressedThisFrame || Keyboard.current.dKey.wasPressedThisFrame || Keyboard.current.equalsKey.wasPressedThisFrame)
+            {
+                SetVelocity(initialVelocity + 5f);
+            }
+            else if (Keyboard.current.leftArrowKey.wasPressedThisFrame || Keyboard.current.aKey.wasPressedThisFrame || Keyboard.current.minusKey.wasPressedThisFrame)
+            {
+                SetVelocity(initialVelocity - 5f);
             }
         }
 
-        // 2. Disparo pelo gatilho VR (Right Hand Trigger)
+        // 2. Controles de Thumbstick / Analógico (Controle VR Esquerdo ou Gamepad)
+        var leftHand = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(UnityEngine.XR.XRNode.LeftHand);
+        if (leftHand.isValid && leftHand.TryGetFeatureValue(UnityEngine.XR.CommonUsages.primary2DAxis, out Vector2 axis))
+        {
+            if (axis.y > 0.55f && Time.time > lastAxisInputTime + 0.22f)
+            {
+                SetAngle(launchAngle + 5f);
+                lastAxisInputTime = Time.time;
+            }
+            else if (axis.y < -0.55f && Time.time > lastAxisInputTime + 0.22f)
+            {
+                SetAngle(launchAngle - 5f);
+                lastAxisInputTime = Time.time;
+            }
+
+            if (axis.x > 0.55f && Time.time > lastAxisInputTime + 0.22f)
+            {
+                SetVelocity(initialVelocity + 5f);
+                lastAxisInputTime = Time.time;
+            }
+            else if (axis.x < -0.55f && Time.time > lastAxisInputTime + 0.22f)
+            {
+                SetVelocity(initialVelocity - 5f);
+                lastAxisInputTime = Time.time;
+            }
+        }
+        else if (Gamepad.current != null)
+        {
+            if (Gamepad.current.dpad.up.wasPressedThisFrame && Time.time > lastAxisInputTime + 0.15f)
+            {
+                SetAngle(launchAngle + 5f);
+                lastAxisInputTime = Time.time;
+            }
+            else if (Gamepad.current.dpad.down.wasPressedThisFrame && Time.time > lastAxisInputTime + 0.15f)
+            {
+                SetAngle(launchAngle - 5f);
+                lastAxisInputTime = Time.time;
+            }
+
+            if (Gamepad.current.dpad.right.wasPressedThisFrame && Time.time > lastAxisInputTime + 0.15f)
+            {
+                SetVelocity(initialVelocity + 5f);
+                lastAxisInputTime = Time.time;
+            }
+            else if (Gamepad.current.dpad.left.wasPressedThisFrame && Time.time > lastAxisInputTime + 0.15f)
+            {
+                SetVelocity(initialVelocity - 5f);
+                lastAxisInputTime = Time.time;
+            }
+        }
+
+        // 3. Disparo pelo gatilho VR do PICO 4 (Right Hand Trigger)
         if (shootAction.action != null && shootAction.action.WasPressedThisFrame())
         {
             Launch();
             return;
         }
 
-        // 3. Disparo de teste no Editor (Barra de Espaço ou Clique do Mouse)
+        var rightHand = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(UnityEngine.XR.XRNode.RightHand);
+        if (rightHand.isValid)
+        {
+            if ((rightHand.TryGetFeatureValue(UnityEngine.XR.CommonUsages.triggerButton, out bool tb) && tb) ||
+                (rightHand.TryGetFeatureValue(UnityEngine.XR.CommonUsages.trigger, out float tv) && tv > 0.65f))
+            {
+                if (!wasRightTriggerPressed)
+                {
+                    wasRightTriggerPressed = true;
+                    Launch();
+                    return;
+                }
+            }
+            else
+            {
+                wasRightTriggerPressed = false;
+            }
+        }
+
+        // 4. Disparo de teste no Editor (Barra de Espaço ou Clique do Mouse)
         if (Keyboard.current != null && Keyboard.current.spaceKey.wasPressedThisFrame)
         {
             Launch();
@@ -121,27 +223,43 @@ public class ProjectileLauncher : MonoBehaviour
 
     public void SetVelocity(float value)
     {
-        initialVelocity = Mathf.Clamp(value, 5f, 30f);
+        initialVelocity = Mathf.Clamp(value, 10f, 75f);
         OnVelocityChanged?.Invoke(initialVelocity);
     }
 
     public void SetAngle(float value)
     {
-        launchAngle = Mathf.Clamp(value, 10f, 80f);
+        launchAngle = Mathf.Clamp(value, 0f, 85f);
+        useElevationFromPanel = true;
+        ApplyWeaponElevation();
         OnAngleChanged?.Invoke(launchAngle);
     }
 
-    public void ToggleAimMode()
+    public Vector3 GetLaunchDirection()
     {
-        useElevationFromPanel = !useElevationFromPanel;
+        Transform lp = launchPoint != null ? launchPoint : transform;
+        Vector3 forwardPlanar = Vector3.ProjectOnPlane(lp.forward, Vector3.up).normalized;
+        if (forwardPlanar.sqrMagnitude < 0.001f) forwardPlanar = Vector3.forward;
+        float angleRad = launchAngle * Mathf.Deg2Rad;
+        return (forwardPlanar * Mathf.Cos(angleRad) + Vector3.up * Mathf.Sin(angleRad)).normalized;
     }
 
     public void Launch()
     {
         if (projectilePrefab == null)
         {
-            Debug.LogError("[ProjectileLauncher] Prefab do projétil não configurado!");
-            return;
+            // Busca prefab padrão se não configurado
+            projectilePrefab = Resources.Load<GameObject>("Prefabs/Projetil");
+            if (projectilePrefab == null)
+            {
+                // Cria projétil padrão esférico se não houver prefab
+                projectilePrefab = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                projectilePrefab.name = "Projetil_Balistico_Default";
+                projectilePrefab.transform.localScale = Vector3.one * 0.12f;
+                var rbTemp = projectilePrefab.AddComponent<Rigidbody>();
+                rbTemp.mass = 0.5f;
+                projectilePrefab.SetActive(false);
+            }
         }
 
         if (launchPoint == null)
@@ -149,78 +267,173 @@ public class ProjectileLauncher : MonoBehaviour
             launchPoint = transform;
         }
 
-        // 1. Determinação da direção de disparo
-        Vector3 launchDirection;
-        if (useElevationFromPanel)
+        Vector3 launchDirection = GetLaunchDirection();
+
+        WeaponType currentWp = TacticalArmoryManager.Instance != null 
+            ? TacticalArmoryManager.Instance.currentWeapon 
+            : WeaponType.RifleM4;
+
+        if (currentWp == WeaponType.Shotgun12)
         {
-            Vector3 forwardPlanar = Vector3.ProjectOnPlane(launchPoint.forward, Vector3.up).normalized;
-            if (forwardPlanar.sqrMagnitude < 0.001f)
-            {
-                forwardPlanar = Vector3.forward;
-            }
-            float angleRad = launchAngle * Mathf.Deg2Rad;
-            launchDirection = (forwardPlanar * Mathf.Cos(angleRad) + Vector3.up * Mathf.Sin(angleRad)).normalized;
+            // Espingarda Calibre 12: Disparo em leque de 6 balotes de alto impacto
+            LaunchShotgunSpread(launchPoint.position, launchDirection);
+        }
+        else if (currentWp == WeaponType.GrenadeFrag)
+        {
+            // Granada Fragmentária: Projétil explosivo em arco parabólico
+            LaunchFragGrenade(launchPoint.position, launchDirection);
         }
         else
         {
-            // MIRA LIVRE 6DoF: O projétil segue exatamente a mira da arma no espaço!
-            launchDirection = launchPoint.forward;
+            // Fuzil M4 ou Pistola 9mm: Disparo balístico único
+            LaunchSingleBullet(launchPoint.position, launchDirection, currentWp == WeaponType.Pistol9mm ? 45f : 60f);
         }
+    }
 
-        // 2. Vetor velocidade inicial (m/s)
-        Vector3 initialVelocityVector = launchDirection * initialVelocity;
+    private void LaunchSingleBullet(Vector3 pos, Vector3 dir, float baseDmg)
+    {
+        Vector3 initialVelocityVector = dir * initialVelocity;
+        TotalShotsFired++;
 
-        // 3. Instanciação do projétil orientado na direção do disparo
-        GameObject projectile = Instantiate(
-            projectilePrefab,
-            launchPoint.position,
-            Quaternion.LookRotation(launchDirection)
-        );
-
-        // Garante que o projétil instanciado esteja ativo
+        GameObject projectile = Instantiate(projectilePrefab, pos, Quaternion.LookRotation(dir));
+        TacticalRifleModel.TriggerMuzzleFlash(this);
         projectile.SetActive(true);
 
-        // Adiciona TrailRenderer para rastro de plasma futurista se ainda não existir
+        SphereCollider sc = projectile.GetComponent<SphereCollider>();
+        if (sc == null) sc = projectile.AddComponent<SphereCollider>();
+        sc.radius = 0.16f;
+
+        BallisticBullet bullet = projectile.GetComponent<BallisticBullet>();
+        if (bullet == null) bullet = projectile.AddComponent<BallisticBullet>();
+        bullet.baseDamage = baseDmg;
+        bullet.headshotDamage = 100f;
+        bullet.legDamage = 40f;
+        bullet.InitTelemetry(pos, initialVelocity, launchAngle);
+
         TrailRenderer trail = projectile.GetComponent<TrailRenderer>();
         if (trail == null)
         {
             trail = projectile.AddComponent<TrailRenderer>();
-            trail.time = 0.25f;
-            trail.startWidth = 0.08f;
+            trail.time = 0.35f;
+            trail.startWidth = 0.07f;
             trail.endWidth = 0.005f;
-            trail.material = Resources.Load<Material>("MAT_SciFi_NeonCyan");
-            if (trail.material == null)
-            {
-                var ren = projectile.GetComponent<MeshRenderer>();
-                if (ren != null && ren.sharedMaterial != null)
-                {
-                    trail.material = ren.sharedMaterial;
-                }
-            }
+            trail.material = Resources.Load<Material>("MAT_Line_NeonCyan");
         }
 
-        // Destruição automática após tempo de vida
         Destroy(projectile, projectileLifetime);
 
-        // 4. Aplicação da velocidade física no Rigidbody
         Rigidbody rb = projectile.GetComponent<Rigidbody>();
         if (rb != null)
         {
             rb.useGravity = true;
-            rb.linearVelocity = initialVelocityVector; // Unity 6 standard API
+            rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            rb.linearVelocity = initialVelocityVector;
         }
 
-        // 5. Notificação para telemetria e dashboard
+        if (enableAirResistance)
+        {
+            AirResistance ar = projectile.GetComponent<AirResistance>();
+            if (ar == null) ar = projectile.AddComponent<AirResistance>();
+            ar.enableAirResistance = true;
+            ar.mass = 0.5f;
+            ar.dragCoefficient = 0.45f;
+            ar.airDensity = 1.225f;
+        }
+
         LaunchData data = new LaunchData
         {
-            launchPosition = launchPoint.position,
+            launchPosition = pos,
             initialVelocityVector = initialVelocityVector,
             speed = initialVelocity,
             angleDegrees = launchAngle,
             timestamp = Time.time,
             projectileInstance = projectile
         };
+        OnShotFired?.Invoke(data);
+    }
 
+    private void LaunchShotgunSpread(Vector3 pos, Vector3 dir)
+    {
+        TacticalRifleModel.TriggerMuzzleFlash(this);
+        int pellets = 6;
+        TotalShotsFired++;
+
+        for (int i = 0; i < pellets; i++)
+        {
+            Vector3 spreadDir = dir + (UnityEngine.Random.insideUnitSphere * 0.065f);
+            spreadDir.Normalize();
+
+            GameObject pellet = Instantiate(projectilePrefab, pos, Quaternion.LookRotation(spreadDir));
+            pellet.SetActive(true);
+            pellet.transform.localScale = Vector3.one * 0.09f;
+
+            SphereCollider sc = pellet.GetComponent<SphereCollider>();
+            if (sc == null) sc = pellet.AddComponent<SphereCollider>();
+            sc.radius = 0.12f;
+
+            BallisticBullet bullet = pellet.GetComponent<BallisticBullet>();
+            if (bullet == null) bullet = pellet.AddComponent<BallisticBullet>();
+            bullet.baseDamage = 35f;
+            bullet.headshotDamage = 65f;
+            bullet.legDamage = 25f;
+            bullet.InitTelemetry(pos, initialVelocity, launchAngle);
+
+            Destroy(pellet, 3.5f);
+
+            Rigidbody rb = pellet.GetComponent<Rigidbody>();
+            if (rb != null)
+            {
+                rb.useGravity = true;
+                rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+                rb.linearVelocity = spreadDir * initialVelocity;
+            }
+        }
+
+        LaunchData data = new LaunchData
+        {
+            launchPosition = pos,
+            initialVelocityVector = dir * initialVelocity,
+            speed = initialVelocity,
+            angleDegrees = launchAngle,
+            timestamp = Time.time,
+            projectileInstance = null
+        };
+        OnShotFired?.Invoke(data);
+    }
+
+    private void LaunchFragGrenade(Vector3 pos, Vector3 dir)
+    {
+        TotalShotsFired++;
+        TacticalRifleModel.TriggerMuzzleFlash(this);
+
+        GameObject grenade = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        grenade.name = "Granada_Fragmentaria_Atirada";
+        grenade.transform.position = pos;
+        grenade.transform.localScale = Vector3.one * 0.22f;
+
+        Material gMat = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+        gMat.SetColor("_BaseColor", new Color(0.22f, 0.32f, 0.18f));
+        grenade.GetComponent<MeshRenderer>().sharedMaterial = gMat;
+
+        Rigidbody rb = grenade.AddComponent<Rigidbody>();
+        rb.mass = 1.2f;
+        rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+
+        // Ângulo balístico mais acentuado para granada
+        Vector3 grenadeDir = (dir + Vector3.up * 0.35f).normalized;
+        rb.linearVelocity = grenadeDir * Mathf.Min(initialVelocity, 22f);
+
+        grenade.AddComponent<ExplosiveGrenade>();
+
+        LaunchData data = new LaunchData
+        {
+            launchPosition = pos,
+            initialVelocityVector = rb.linearVelocity,
+            speed = rb.linearVelocity.magnitude,
+            angleDegrees = launchAngle,
+            timestamp = Time.time,
+            projectileInstance = grenade
+        };
         OnShotFired?.Invoke(data);
     }
 }
